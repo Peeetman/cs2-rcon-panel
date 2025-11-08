@@ -28,7 +28,13 @@ router.get('/manage/:server_id', is_authenticated, async (req, res) => {
 
         // const response = await rcon.rcons[server_id].execute('hostname');
         const response = await rcon.execute_command(server_id, "hostname");
-        const hostname = response.toString().split("=")[1].trim();
+        let hostname = "Unknown";
+        if (response && typeof response === 'string' && response !== '400' && response !== '200') {
+            const parts = response.split("=");
+            if (parts.length > 1 && parts[1]) {
+                hostname = parts[1].trim();
+            }
+        }
         const host = rcon.details[server_id].host;
         const port = rcon.details[server_id].port;
 
@@ -66,31 +72,52 @@ router.get('/api/servers', is_authenticated, async (req, res) => {
       SELECT * FROM servers
     `);
         const servers = servers_query.all();
-        for (var i = 0; i < servers.length; i++) {
-            const server = servers[i];
+        
+        // Process all servers in parallel for faster response
+        const serverPromises = servers.map(async (server, i) => {
             const server_id = server.id.toString();
             let hostname = "-";
+            let connected = false;
+            let authenticated = false;
 
-            if (server_id in rcon.rcons) {
-                // servers[i].connected = rcon.rcons[server_id].isConnected();
-                // servers[i].authenticated = rcon.rcons[server_id].isAuthenticated();
-                servers[i].connected = true;
-                servers[i].authenticated = true;
+            try {
+                if (server_id in rcon.rcons) {
+                    const rconConnection = rcon.rcons[server_id];
+                    connected = rconConnection.isConnected();
+                    authenticated = rconConnection.isAuthenticated();
 
-                if (servers[i].connected && servers[i].authenticated) {
-                    const response = await rcon.execute_command(server_id, "hostname");
-                    // const response = await rcon.rcons[server_id].execute('hostname');
-                    hostname = response.toString().split("=")[1].trim();
+                    if (connected && authenticated) {
+                        const response = await rcon.execute_command(server_id, "hostname");
+                        
+                        // Check if command actually succeeded
+                        if (response && typeof response === 'string' && response !== '400' && response !== '200') {
+                            const parts = response.split("=");
+                            if (parts.length > 1 && parts[1]) {
+                                hostname = parts[1].trim();
+                            }
+                        } else {
+                            // Command failed, mark as not connected
+                            connected = false;
+                            authenticated = false;
+                        }
+                    }
                 }
-            } else {
-                servers[i].connected = false;
-                servers[i].authenticated = false;
+            } catch (serverError) {
+                console.error(`[Server ${server_id}] Error fetching hostname:`, serverError);
+                connected = false;
+                authenticated = false;
             }
 
-            servers[i].hostname = hostname;
-        }
+            return {
+                ...server,
+                hostname,
+                connected,
+                authenticated
+            };
+        });
 
-        res.json({ servers });
+        const serversWithStatus = await Promise.all(serverPromises);
+        res.json({ servers: serversWithStatus });
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'An error occurred while fetching servers.' });

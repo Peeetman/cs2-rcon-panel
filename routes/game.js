@@ -107,7 +107,14 @@ router.post('/api/go-live', is_authenticated, async (req, res) => {
         await rcon.execute_command(server_id, `mp_warmup_end`);
         // const response = await rcon.rcons[server_id].execute('game_mode');
         const response = await rcon.execute_command(server_id, `game_mode`);
-        const game_mode = response.split("=")[1].trim().toString();
+        if (!response || typeof response !== 'string' || response === '400' || response === '200') {
+            return res.status(500).json({ error: 'Failed to retrieve game mode' });
+        }
+        const game_mode_parts = response.split("=");
+        if (game_mode_parts.length < 2) {
+            return res.status(500).json({ error: 'Failed to retrieve game mode' });
+        }
+        const game_mode = game_mode_parts[1].trim().toString();
         if (game_mode == "1") {
             console.log("Executing live.cfg")
             execute_cfg_on_server(server_id, './cfg/live.cfg');
@@ -163,7 +170,14 @@ router.post('/api/restore-latest-backup', is_authenticated, async (req, res) => 
         const server_id = req.body.server_id;
         // const response = await rcon.rcons[server_id].execute('mp_backup_round_file_last');
         const response = await rcon.execute_command(server_id, `mp_backup_round_file_last`);
-        const last_round_file = response.split("=")[1].trim().toString();
+        if (!response || typeof response !== 'string' || response === '400' || response === '200') {
+            return res.status(200).json({ message: 'No latest backup found!' });
+        }
+        const backup_parts = response.split("=");
+        if (backup_parts.length < 2) {
+            return res.status(200).json({ message: 'No latest backup found!' });
+        }
+        const last_round_file = backup_parts[1].trim().toString();
         if (last_round_file.includes('.txt')) {
             // rcon.rcons[server_id].execute(`mp_backup_restore_load_file ${last_round_file}`);
             // rcon.rcons[server_id].execute('mp_pause_match');
